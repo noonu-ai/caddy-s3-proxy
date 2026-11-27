@@ -580,6 +580,20 @@ func TestProxy(t *testing.T) {
 			},
 		},
 		{
+			// Caddy's `encode` only compresses a streamed body when it knows
+			// the body exceeds minimum_length, and it learns that from this
+			// header.
+			name:                 "unranged GET states the object's Content-Length",
+			proxy:                S3Proxy{Bucket: bucketName},
+			method:               http.MethodGet,
+			path:                 "/test.json",
+			expectedCode:         http.StatusOK,
+			expectedResponseText: `{"foo": "bar"}`,
+			expectedHeaders: http.Header{
+				"Content-Length": []string{"15"},
+			},
+		},
+		{
 			name:   "ranged HEAD reports the full size, not the range length",
 			proxy:  S3Proxy{Bucket: bucketName},
 			method: http.MethodHead,

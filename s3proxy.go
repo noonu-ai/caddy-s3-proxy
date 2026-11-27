@@ -337,21 +337,28 @@ func (p S3Proxy) writeResponseFromGetObject(w http.ResponseWriter, obj *s3.GetOb
 
 	var err error
 	if obj.Body != nil {
-		// io.Copy will set Content-Length
+		// State the length S3 reports (for a ranged GET, the length of the
+		// range) instead of leaving it to net/http, for two reasons:
+		//
+		//   - net/http only derives a length while the whole body fits its
+		//     write buffer, so anything past a few KB went out chunked and
+		//     length-less.
+		//   - Caddy's `encode` decides whether to compress from the first
+		//     Write: the chunk must be longer than minimum_length (512) or
+		//     Content-Length must say the body is. io.Copy reaches encode's
+		//     ReadFrom, which sniffs exactly 512 bytes, so without this header
+		//     no response was ever compressed. When encode does compress, it
+		//     drops this header itself.
 		w.Header().Del("Content-Length")
+		if obj.ContentLength != nil {
+			w.Header().Set("Content-Length", strconv.FormatInt(*obj.ContentLength, 10))
+		}
 		// A ranged GetObject returns just that range, so the response must say
 		// 206 — a 200 tells the client those bytes are the whole object. Written
 		// after the headers above and before the body, since the first Write
-		// would otherwise commit an implicit 200.
+		// would otherwise commit an implicit 200. `encode` leaves a 206
+		// uncompressed, so the length above stays the length actually sent.
 		if aws.StringValue(obj.ContentRange) != "" {
-			// Restate the length instead of leaving it to net/http: it only
-			// derives one while the whole body fits its write buffer, so
-			// ranges past a few hundred bytes — i.e. every media chunk — went
-			// out chunked and length-less. Safe beside `encode`, which leaves
-			// a 206 uncompressed, so this stays the length actually sent.
-			if obj.ContentLength != nil {
-				w.Header().Set("Content-Length", strconv.FormatInt(*obj.ContentLength, 10))
-			}
 			w.WriteHeader(http.StatusPartialContent)
 		}
 		_, err = io.Copy(w, obj.Body)

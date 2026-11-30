@@ -641,12 +641,18 @@ func TestProxy(t *testing.T) {
 			req = req.WithContext(ctx)
 			req.Header = tc.headers
 
-			recorder := httptest.NewRecorder()
+			recorder := &writeHeaderSpy{ResponseRecorder: httptest.NewRecorder()}
 
 			tc.proxy.client = client
 			tc.proxy.log = zap.NewExample()
 
 			_ = tc.proxy.ServeHTTP(recorder, req, nil)
+
+			// A HEAD has no body whose Write would send the status, so the
+			// handler must call WriteHeader itself; see HeadHandler.
+			if tc.method == http.MethodHead && !recorder.wroteHeader {
+				t.Errorf("Expected HEAD to call WriteHeader explicitly.")
+			}
 
 			// Check HTTP status code
 			if tc.expectedCode != 0 && recorder.Code != tc.expectedCode {
@@ -676,4 +682,17 @@ func TestProxy(t *testing.T) {
 			}
 		})
 	}
+}
+
+// writeHeaderSpy records whether the handler called WriteHeader itself.
+// httptest.ResponseRecorder reports 200 either way, which hides a handler that
+// leaves the status to net/http and so bypasses wrapping ResponseWriters.
+type writeHeaderSpy struct {
+	*httptest.ResponseRecorder
+	wroteHeader bool
+}
+
+func (s *writeHeaderSpy) WriteHeader(code int) {
+	s.wroteHeader = true
+	s.ResponseRecorder.WriteHeader(code)
 }

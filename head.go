@@ -21,6 +21,12 @@ import (
 // ServeHTTP's method switch drops HEAD into its default arm and returns 405 —
 // which link-checkers and RSS readers read as "URL does not exist".
 //
+// A successful HEAD writes its status explicitly. With no body there is no
+// Write to trigger it, and if the handler just returned, net/http would send
+// the 200 itself below every wrapping ResponseWriter. Caddy's deferred
+// `header` operations (any block that deletes a header) and other wrappers
+// only act inside WriteHeader, so they would silently be skipped for HEAD.
+//
 // Hide list, directory-index resolution, and the 304-on-cached-index
 // short-circuit mirror GetHandler, so a HEAD yields the same status a GET would
 // for the same URL and conditional headers.
@@ -76,6 +82,7 @@ func (p S3Proxy) HeadHandler(w http.ResponseWriter, r *http.Request, fullPath st
 			// A browsable directory exists, so the resource is a 200 — but a
 			// HEAD response must carry no body, so the listing is not rendered.
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
 			return nil
 		}
 		if indexErr != nil {
@@ -120,6 +127,7 @@ func (p S3Proxy) HeadHandler(w http.ResponseWriter, r *http.Request, fullPath st
 	}
 
 	writeHeadersFromHeadObject(w, obj)
+	w.WriteHeader(http.StatusOK)
 	return nil
 }
 
